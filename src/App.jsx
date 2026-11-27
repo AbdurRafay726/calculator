@@ -15,6 +15,31 @@ export default function MobileCalculator () {
   };
 
   const rawExpr = getRawExpression();
+  const parsedMatches = rawExpr.match(/(\d+\.?\d*|[+\-*/])/g) || [];
+
+  // Count entries only when '+' or '-' separates additive terms
+  const getAdditiveEntriesCount = (expr) => {
+    if (!expr) return 0;
+    const matches = expr.match(/(\d+\.?\d*|[+\-*/])/g) || [];
+
+    // Check if there is at least one number in the expression
+    const hasFirstNumber = matches.some((m) => !['+', '-', '*', '/'].includes(m));
+    if (!hasFirstNumber) return 0;
+
+    let count = 1;
+    for (let i = 1; i < matches.length; i++) {
+      if (matches[i] === '+' || matches[i] === '-') {
+        const nextToken = matches[i + 1];
+        // Only increment when a number follows the '+' or '-'
+        if (nextToken !== undefined && !['+', '-', '*', '/'].includes(nextToken)) {
+          count += 1;
+        }
+      }
+    }
+    return count;
+  };
+
+  const totalEntriesCount = getAdditiveEntriesCount(rawExpr);
 
   useEffect(() => {
     if (isInputAction.current && displayContainerRef.current) {
@@ -65,6 +90,13 @@ export default function MobileCalculator () {
     return Math.round(result * 1e8) / 1e8;
   };
 
+  const formatWithCommas = (num) => {
+    if (typeof num !== 'number' || Number.isNaN(num)) return '0';
+    const [intPart, decPart] = num.toString().split('.');
+    const formattedInt = Number(intPart).toLocaleString('en-US');
+    return decPart !== undefined ? `${formattedInt}.${decPart}` : formattedInt;
+  };
+
   const currentTotal = calculateTotal(rawExpr);
 
   const parseRawToTokens = (str) => {
@@ -94,9 +126,22 @@ export default function MobileCalculator () {
   }, [tokens, currentInput, cursorPos]);
 
   const handleNumber = useCallback((val) => {
-    if (val === '.' && currentInput.includes('.')) return;
+    if (val === '.') {
+      const currentExpr = [...tokens, currentInput].join('');
+      const beforeCursor = currentExpr.slice(0, cursorPos);
+      const prevNumberMatch = beforeCursor.match(/(\d+\.?\d*)$/);
+      const activeNumber = prevNumberMatch ? prevNumberMatch[1] : '';
+
+      if (activeNumber.includes('.')) return;
+
+      if (!activeNumber) {
+        insertAtCursor('0.');
+        return;
+      }
+    }
+
     insertAtCursor(val);
-  }, [currentInput, insertAtCursor]);
+  }, [tokens, currentInput, cursorPos, insertAtCursor]);
 
   const handleOperator = useCallback((op) => {
     const currentExpr = [...tokens, currentInput].join('');
@@ -143,7 +188,6 @@ export default function MobileCalculator () {
     setCursorPos(0);
   }, []);
 
-  // Physical Keyboard Listener
   useEffect(() => {
     const handleKeyDown = (e) => {
       if (showHistory) return;
@@ -199,7 +243,7 @@ export default function MobileCalculator () {
   };
 
   const renderTokenDisplay = () => {
-    const matches = rawExpr.match(/(\d+\.?\d*|[+\-*/])/g) || [];
+    const matches = parsedMatches;
     const elements = [];
     let charCounter = 0;
 
@@ -263,7 +307,7 @@ export default function MobileCalculator () {
               ({renderTextWithCursor(prevNum, tokenStartIdx)} {op === '*' ? '×' : '÷'} {nextNum !== undefined ? renderTextWithCursor(nextNum, tokenStartIdx + prevNum.length + op.length) : ''})
             </span>
             <span style={styles.bottomAnswer}>
-              {stepResult !== null ? stepResult : '...'}
+              {stepResult !== null ? formatWithCommas(stepResult) : '...'}
             </span>
           </div>
         );
@@ -288,7 +332,7 @@ export default function MobileCalculator () {
               ({renderTextWithCursor(token, tokenStartIdx)} × 1)
             </span>
             <span style={styles.bottomAnswer}>
-              {isValid ? val : '...'}
+              {isValid ? formatWithCommas(val) : '...'}
             </span>
           </div>
         );
@@ -328,7 +372,7 @@ export default function MobileCalculator () {
                 history.map((item, idx) => (
                   <div key={idx} style={styles.historyCard} onClick={() => loadFromHistory(item)}>
                     <div style={styles.histExpr}>{item.expression}</div>
-                    <div style={styles.histRes}>= {item.result}</div>
+                    <div style={styles.histRes}>= {formatWithCommas(item.result)}</div>
                   </div>
                 ))
               )}
@@ -343,7 +387,7 @@ export default function MobileCalculator () {
           </div>
         </div>
 
-        {/* Cursor Controls */}
+        {/* Cursor Controls & Additive Entries Count */}
         <div style={styles.cursorControls}>
           <button
             style={styles.navBtn}
@@ -351,7 +395,7 @@ export default function MobileCalculator () {
           >
             ‹ Left
           </button>
-          <span style={styles.cursorLabel}>Cursor: {cursorPos}</span>
+          <span style={styles.cursorLabel}>Entries: {totalEntriesCount}</span>
           <button
             style={styles.navBtn}
             onClick={() => { isInputAction.current = false; setCursorPos((p) => Math.min(rawExpr.length, p + 1)); }}
@@ -363,33 +407,40 @@ export default function MobileCalculator () {
         {/* Total Display */}
         <div style={styles.totalDisplay}>
           <span style={styles.totalLabel}>Total</span>
-          <span style={styles.totalValue}>{currentTotal}</span>
+          <span style={styles.totalValue}>{formatWithCommas(currentTotal)}</span>
         </div>
 
         {/* Keypad */}
         <div style={styles.keypad}>
-          <button style={{ ...styles.btn, ...styles.clearBtn, gridColumn: 'span 3', borderRadius: '34px' }} onClick={handleClear}>C</button>
-          <button style={{ ...styles.btn, ...styles.backBtn }} onClick={handleBackspace}>⌫</button>
+          {/* Row 1: Smaller C (2 cols), ÷, × */}
+          <button style={{ ...styles.btn, ...styles.clearBtn }} onClick={handleClear}>C</button>
 
+          <button style={{ ...styles.btn, ...styles.backBtn }} onClick={handleBackspace}>⌫</button>
+          <button style={styles.btnOp} onClick={() => handleOperator('/')}>÷</button>
+
+          {/* Row 2: 7, 8, 9, tall + spanning 2 rows */}
           <button style={styles.btn} onClick={() => handleNumber('7')}>7</button>
           <button style={styles.btn} onClick={() => handleNumber('8')}>8</button>
           <button style={styles.btn} onClick={() => handleNumber('9')}>9</button>
-          <button style={styles.btnOp} onClick={() => handleOperator('/')}>÷</button>
+          <button style={styles.btnOp} onClick={() => handleOperator('*')}>×</button>
 
+          {/* Row 3: 4, 5, 6 (+ occupies col 4) */}
           <button style={styles.btn} onClick={() => handleNumber('4')}>4</button>
           <button style={styles.btn} onClick={() => handleNumber('5')}>5</button>
           <button style={styles.btn} onClick={() => handleNumber('6')}>6</button>
-          <button style={styles.btnOp} onClick={() => handleOperator('*')}>×</button>
+          <button style={styles.btnOp} onClick={() => handleOperator('-')}>-</button>
 
+          {/* Row 4: 1, 2, 3, - */}
           <button style={styles.btn} onClick={() => handleNumber('1')}>1</button>
           <button style={styles.btn} onClick={() => handleNumber('2')}>2</button>
           <button style={styles.btn} onClick={() => handleNumber('3')}>3</button>
-          <button style={styles.btnOp} onClick={() => handleOperator('-')}>-</button>
+          <button style={{ ...styles.btnOp, ...styles.plusTallBtn }} onClick={() => handleOperator('+')}>+</button>
 
+          {/* Row 5: 0, ., ⌫, = */}
           <button style={styles.btn} onClick={() => handleNumber('0')}>0</button>
           <button style={styles.btn} onClick={() => handleNumber('.')}>.</button>
           <button style={{ ...styles.btn, ...styles.equalsBtn }} onClick={handleEquals}>=</button>
-          <button style={styles.btnOp} onClick={() => handleOperator('+')}>+</button>
+
         </div>
       </div>
     </div>
@@ -606,7 +657,8 @@ const styles = {
   },
   cursorLabel: {
     fontSize: '11px',
-    color: '#6C7086',
+    color: '#CDD6F4',
+    fontWeight: '600',
   },
   totalDisplay: {
     textAlign: 'right',
@@ -663,8 +715,16 @@ const styles = {
     WebkitTapHighlightColor: 'transparent',
     userSelect: 'none',
   },
+  plusTallBtn: {
+    gridRow: 'span 2',
+    height: '138px',
+    borderRadius: '34px',
+    fontSize: '32px',
+  },
   clearBtn: {
+    gridColumn: 'span 2',
     width: '100%',
+    borderRadius: '34px',
     backgroundColor: '#E78284',
     color: '#FFFFFF',
     fontSize: '22px',
